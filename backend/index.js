@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const express = require("express");
 const cors = require("cors");
+const prisma = require("./db");
 const authRoutes = require("./routes/auth");
 const projectRoutes = require("./routes/projects");
 const submitRoutes = require("./routes/submit");
@@ -54,6 +55,27 @@ app.get("/api/health", (req, res) => {
   });
 });
 
+// Database connectivity health check endpoint (public, unauthenticated)
+app.get("/api/health/db", async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({
+      status: "ok",
+      service: "FormConnect API",
+      database: "connected",
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    console.error("Database health check failed:", error.message);
+    res.status(503).json({
+      status: "error",
+      service: "FormConnect API",
+      database: "disconnected",
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
 // Routes
 app.use("/api/auth", authRoutes);
 app.use("/api/projects", projectRoutes);
@@ -80,6 +102,23 @@ app.get("/api/download/app", (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   console.log(`Server running on port ${PORT} (0.0.0.0)`);
 });
+
+const shutdown = async (signal) => {
+  console.log(`Received ${signal}. Shutting down gracefully...`);
+  server.close(async () => {
+    try {
+      await prisma.$disconnect();
+      console.log("Database connections closed.");
+      process.exit(0);
+    } catch (err) {
+      console.error("Error disconnecting database:", err);
+      process.exit(1);
+    }
+  });
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
